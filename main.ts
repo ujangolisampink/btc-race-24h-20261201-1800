@@ -174,6 +174,24 @@ class DipLadder {
     return { step: PATIENT_STEP, target: PATIENT_TARGET, arm: PATIENT_ARM, trail: PATIENT_TRAIL, mayBuy: true };
   }
 
+  // Decide whether one tranche should be sold this bar: its target was
+  // hit, a trailing retracement after arming, or the endgame flatten
+  // rule. Extracted as a helper so the exit rules read in one place;
+  // the conditions are unchanged from the inline version.
+  private shouldSell(
+    t: Tranche,
+    close: bigint,
+    m: { target: bigint; arm: bigint; trail: bigint },
+    endgame: boolean,
+  ): boolean {
+    const gain = this.gainBps(t.entryPx, close);
+    const best = this.gainBps(t.entryPx, t.highPx);
+    if (gain >= m.target) return true;
+    if (best >= m.arm && gain >= MIN_TRAIL_GAIN && gain <= best - m.trail) return true;
+    if (endgame && t.age >= END_AGE && gain >= END_MAX_LOSS) return true;
+    return false;
+  }
+
   onBatch(state: BarsState, batch: Batch): OrderInput[] {
     this.applyFills(batch);
     const bar = batch.bars.find((b) => b.symbol === SYMBOL);
@@ -214,13 +232,7 @@ class DipLadder {
     if (heldQty > 0n) {
       for (const t of [...this.tranches]) {
         if (t.qty === null || t.qty === 0n) continue;
-        const gain = this.gainBps(t.entryPx, close);
-        const best = this.gainBps(t.entryPx, t.highPx);
-        let sell = false;
-        if (gain >= m.target) sell = true;
-        else if (best >= m.arm && gain >= MIN_TRAIL_GAIN && gain <= best - m.trail) sell = true;
-        else if (endgame && t.age >= END_AGE && gain >= END_MAX_LOSS) sell = true;
-        if (!sell) continue;
+        if (!this.shouldSell(t, close, m, endgame)) continue;
         const qty = t.qty > heldQty ? heldQty : t.qty;
         // A sell under the minimum notional at the latest close is
         // refused unless it empties the whole position.
